@@ -1,5 +1,4 @@
 use isideload::{
-    anisette::remote_v3::RemoteV3AnisetteProvider,
     auth::apple_account::AppleAccount,
     dev::{
         app_ids::{AppIdsApi, ListAppIdsResponse},
@@ -11,14 +10,16 @@ use isideload::{
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Listener, Manager, State, Window};
 use tauri_plugin_store::StoreExt;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::{
-    anisette_identity::{self, WithIdentity},
-    error::AppError,
+    anisette_servers::FailoverProvider,
+    error::{AppError, is_apple_unavailable, is_device_refused},
     secure_storage::{check_keyring_available, create_sideloading_storage},
     sideload::{SideloaderGuard, SideloaderMutex},
 };
@@ -33,7 +34,7 @@ pub async fn login_new(
     anisette_server: String,
     save_credentials: bool,
 ) -> Result<(), AppError> {
-    let account = login(&handle, &window, &email, &password, anisette_server).await?;
+    let account = login(&handle, &window, &email, &password, &anisette_server).await?;
     let mut sideloader_guard = sideloader_state.lock().unwrap();
     *sideloader_guard = Some(account);
 
@@ -44,9 +45,13 @@ pub async fn login_new(
                 e.to_string(),
             )
         })?;
-        pass_entry.set_password(&password).map_err(|e| {
-            AppError::KeyringWithMessage("Failed to save credentials".into(), e.to_string())
-        })?;
+        // Writing to the macOS keychain can bring up a password prompt, so only
+        // when there is something to change (upstream iloader #1407).
+        if pass_entry.get_password().ok().as_deref() != Some(password.as_str()) {
+            pass_entry.set_password(&password).map_err(|e| {
+                AppError::KeyringWithMessage("Failed to save credentials".into(), e.to_string())
+            })?;
+        }
         let store = handle
             .store("data.json")
             .map_err(|e| AppError::Misc(format!("Failed to get store: {:?}", e)))?;
@@ -82,7 +87,7 @@ pub async fn login_stored(
     let password = pass_entry.get_password().map_err(|e| {
         AppError::KeyringWithMessage("Failed to get credentials".to_string(), e.to_string())
     })?;
-    let account = login(&handle, &window, &email, &password, anisette_server).await?;
+    let account = login(&handle, &window, &email, &password, &anisette_server).await?;
     let mut sideloader_guard = sideloader_state.lock().unwrap();
     *sideloader_guard = Some(account);
 
@@ -191,62 +196,110 @@ fn delete_anisette_state_from_disk(app: &AppHandle) -> Result<bool, AppError> {
     }
 }
 
+/// Asks the user for a 2FA code and waits for it, noting in `prompted` that it
+/// did.
+fn two_factor_prompt(window: &Window, prompted: Arc<AtomicBool>) -> impl Fn() -> Option<String> {
+    let window = window.clone();
+    move || {
+        prompted.store(true, Ordering::Relaxed);
+
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let handler_id = window.listen("2fa-recieved", move |event| {
+            let _ = tx.send(event.payload().to_string());
+        });
+        window
+            .emit("2fa-required", ())
+            .expect("Failed to emit 2fa-required event");
+
+        let result = rx.recv_timeout(Duration::from_secs(120));
+        window.unlisten(handler_id);
+
+        result.ok().map(|code| code.trim_matches('"').to_string())
+    }
+}
+
+/// Tells the UI which server took over, so the setting follows and later
+/// sign-ins start there.
+#[derive(Clone, Serialize)]
+struct ServerSwitch {
+    from: String,
+    to: String,
+}
+
+/// How long to wait before trying again when Apple's sign-in service is failing.
+/// It does so for a minute or two every now and then, with some requests still
+/// getting through.
+const APPLE_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(8)];
+
 /// Signs in and hands back the account itself.
 ///
 /// Split out so callers needing the raw account — the exporter builds its own
 /// `DeveloperSession` from it — don't have to go through `Sideloader`, which
 /// takes ownership and keeps its fields private.
+///
+/// Two failures are dealt with here rather than shown: Apple's service being
+/// down for a moment, and Apple refusing the stored device (-22410), which only
+/// registering a new one fixes. But not once a 2FA code has been asked for, as
+/// starting over would ask for another.
 pub async fn login_apple_account(
     app: &AppHandle,
     window: &Window,
     email: &str,
     password: &str,
-    anisette_server: String,
-) -> Result<AppleAccount, AppError> {
-    let window_clone = window.clone();
-    let tfa_closure = move || -> Option<String> {
-        window_clone
-            .emit("2fa-required", ())
-            .expect("Failed to emit 2fa-required event");
-
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let handler_id = window_clone.listen("2fa-recieved", move |event| {
-            let _ = tx.send(event.payload().to_string());
-        });
-
-        let result = rx.recv_timeout(Duration::from_secs(120));
-        window_clone.unlisten(handler_id);
-
-        result.ok().map(|code| code.trim_matches('"').to_string())
-    };
-
-    let account = AppleAccount::builder(&email.to_lowercase())
-        .anisette_provider(anisette_provider(app, &anisette_server).await?)
-        .login(password, tfa_closure)
-        .await?;
-
-    Ok(account)
-}
-
-/// The anisette provider for a sign-in: the chosen server, presenting our
-/// identity instead of the server's own (see `anisette_identity`), with the
-/// stored state cleared first if it was provisioned for another server or under
-/// another identity.
-async fn anisette_provider(
-    app: &AppHandle,
     anisette_server: &str,
-) -> Result<WithIdentity<RemoteV3AnisetteProvider>, AppError> {
-    let url = anisette_identity::normalize_server(anisette_server);
-    let identity = anisette_identity::current().await;
-    anisette_identity::sync_state(app, &url, &identity).await?;
+) -> Result<AppleAccount, AppError> {
+    let prompted = Arc::new(AtomicBool::new(false));
+    // Follows a switch, so a second attempt doesn't start at the dead server.
+    let server = Arc::new(Mutex::new(anisette_server.to_string()));
+    let mut waits = APPLE_RETRY_WAITS.into_iter();
+    let mut registered_anew = false;
 
-    Ok(WithIdentity::new(
-        RemoteV3AnisetteProvider::default()?
-            .set_serial_number("0".to_string())
-            .set_storage(create_sideloading_storage(app)?)
-            .set_url(&url),
-        identity,
-    ))
+    loop {
+        let events = window.clone();
+        let in_use = server.clone();
+        let start_at = server.lock().unwrap().clone();
+        let provider = FailoverProvider::for_app(
+            app,
+            &start_at,
+            Box::new(move |from, to| {
+                *in_use.lock().unwrap() = to.to_string();
+                let switch = ServerSwitch {
+                    from: from.to_string(),
+                    to: to.to_string(),
+                };
+                if let Err(e) = events.emit("anisette-server-switched", switch) {
+                    warn!("Failed to emit anisette-server-switched event: {e}");
+                }
+            }),
+        )
+        .await;
+
+        let error = match AppleAccount::builder(&email.to_lowercase())
+            .anisette_provider(provider)
+            .login(password, two_factor_prompt(window, prompted.clone()))
+            .await
+        {
+            Ok(account) => return Ok(account),
+            Err(error) => error,
+        };
+
+        if prompted.load(Ordering::Relaxed) {
+            return Err(error.into());
+        }
+        if is_apple_unavailable(&error) {
+            let Some(wait) = waits.next() else {
+                return Err(error.into());
+            };
+            warn!("Apple's sign-in service is unavailable, trying again in {wait:?}: {error}");
+            tokio::time::sleep(wait).await;
+        } else if is_device_refused(&error) && !registered_anew {
+            warn!("Apple refused the stored device, registering a new one: {error}");
+            registered_anew = true;
+            reset_anisette_state(app.clone())?;
+        } else {
+            return Err(error.into());
+        }
+    }
 }
 
 async fn login(
@@ -254,36 +307,9 @@ async fn login(
     window: &Window,
     email: &str,
     password: &str,
-    anisette_server: String,
+    anisette_server: &str,
 ) -> Result<Sideloader, AppError> {
-    let window_clone = window.clone();
-    let tfa_closure = move || -> Option<String> {
-        window_clone
-            .emit("2fa-required", ())
-            .expect("Failed to emit 2fa-required event");
-
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let handler_id = window_clone.listen("2fa-recieved", move |event| {
-            let code = event.payload();
-            let _ = tx.send(code.to_string());
-        });
-
-        let result = rx.recv_timeout(Duration::from_secs(120));
-        window_clone.unlisten(handler_id);
-
-        match result {
-            Ok(code) => {
-                let code = code.trim_matches('"').to_string();
-                Some(code)
-            }
-            Err(_) => None,
-        }
-    };
-
-    let mut account = AppleAccount::builder(&email.to_lowercase())
-        .anisette_provider(anisette_provider(app, &anisette_server).await?)
-        .login(password, tfa_closure)
-        .await?;
+    let mut account = login_apple_account(app, window, email, password, anisette_server).await?;
 
     debug!("Logged in");
 

@@ -203,10 +203,13 @@
     "failed_delete_stored_rppairing": "Failed to delete stored pairing",
     "dont_use_keyring": "Don't use keyring",
     "dont_use_keyring_message": "This makes Xigua IPA Helper less secure by storing pairing files, anisette state, and certitficates on disk. Enable this only if the default keyring storage doesn't work and you understand the risks.",
-    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is; if sign-in keeps failing, try a different one. After switching, your next sign-in will ask for a 2FA code again.",
+    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is: if a server is down, another one is used automatically. If you do switch, your next sign-in may ask for a 2FA code again.",
     "anisette_updated_title": "Sign-in updated",
-    "anisette_server_switched": "{{server}} no longer works, so you've been moved to SideStore (New). ",
-    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device."
+    "anisette_server_switched": "{{server}} no longer works, so you've been moved to {{target}}. ",
+    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device.",
+    "anisette_server_changed_title": "Anisette server changed",
+    "anisette_code_again": "Your next sign-in will ask for a 2FA code again.",
+    "anisette_server_failover": "{{server}} isn't working right now, so {{target}} is used instead."
   },
   "dialog": {
     "confirm": "Confirm",
@@ -261,9 +264,9 @@
         "Select a device before continuing."
       ],
       "anisette": [
-        "Ensure your computer is connected to the internet.",
-        "Change your anisette server. Try several different servers.",
-        "Make sure you can access ((link:{{anisetteServerUrl}})) in a browser."
+        "Every server on the list has already been tried, so the problem is probably your connection. Ensure your computer is online, or try another network.",
+        "If you use a proxy or VPN, turn it off or on and try again.",
+        "If you entered a custom anisette server, go back to the preset ones in Settings."
       ],
       "keyring": [
         "Try enabling \"Don't use keyring\" in settings to bypass this issue. Note that this is less secure."
@@ -286,6 +289,10 @@
         "You can only have 3 sideloaded apps installed at a time with a free Apple ID.",
         "Delete other sideloaded apps to free up space for this one.",
         "Expired apps still count towards the 3 app limit."
+      ],
+      "apple_unavailable": [
+        "This is a problem at Apple's end, not with your account, password or computer. Try again in a few minutes.",
+        "If it lasts for more than a day, check whether there is a new version of this app: Apple may have changed its sign-in rules."
       ]
     },
     "support_message": "If the issue persists, press \"Copy to clipboard\" and send the copied error to the <discord>Discord</discord> or a <github>GitHub issue</github> for support."

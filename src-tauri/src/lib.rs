@@ -2,6 +2,7 @@
 mod account;
 mod account_export;
 mod anisette_identity;
+mod anisette_servers;
 #[macro_use]
 mod device;
 #[macro_use]
@@ -21,6 +22,7 @@ use crate::{
     },
     account_export::{export_account_file, has_stored_password, send_account_to_device},
     anisette_identity::prepare_anisette,
+    anisette_servers::anisette_servers,
     device::{
         DeviceInfoMutex, PairingCancelToken, cancel_pairing, list_devices, set_selected_device,
     },
@@ -124,6 +126,7 @@ pub fn run() {
             place_pairing_cmd,
             reset_anisette_state,
             prepare_anisette,
+            anisette_servers,
             export_pairing_cmd,
             export_account_file,
             send_account_to_device,

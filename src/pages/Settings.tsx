@@ -14,9 +14,10 @@ import i18n, { sortedLanguages } from "../i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { DeviceInfo } from "../Device";
 import {
-  ANISETTE_SERVERS,
   ANISETTE_SERVER_KEY,
   DEFAULT_ANISETTE_SERVER,
+  fetchAnisetteServers,
+  knownAnisetteServers,
 } from "../anisette";
 
 type SettingsProps = {
@@ -54,7 +55,11 @@ export const Settings = ({
   const { err } = useError();
   const { confirm } = useDialog();
 
-  const anisetteOptions = ANISETTE_SERVERS.map(([value, label]) => ({
+  const [anisetteServers, setAnisetteServers] = useState(knownAnisetteServers);
+  useEffect(() => {
+    fetchAnisetteServers().then(setAnisetteServers);
+  }, []);
+  const anisetteOptions = anisetteServers.map(([value, label]) => ({
     value,
     label,
   }));

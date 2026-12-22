@@ -18,23 +18,21 @@
 //! [`PUBLISHED_URL`] takes precedence over the built-in one, so the next change
 //! on Apple's side can be answered without a release.
 //!
-//! The stored anisette state (adi.pb) only works at the server that issued it,
-//! under the identity it was provisioned with — Apple answers -22410 when that
-//! identity changes. [`sync_state`] tags the state with both and clears it when
-//! either changes, so the next sign-in provisions again instead of failing.
+//! The stored anisette state (adi.pb) only works at the server that issued it
+//! (or one sharing its state, see `anisette_servers`), under the identity it was
+//! provisioned with — Apple answers -22410 when that identity changes. The state
+//! is tagged with both, so a sign-in knows when it has to provision again.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use isideload::anisette::{AnisetteClientInfo, AnisetteData, AnisetteProvider};
-use isideload::auth::grandslam::GrandSlam;
-use rootcause::prelude::*;
+use isideload::anisette::AnisetteClientInfo;
 use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 use tokio::sync::{Mutex, OnceCell};
 use tracing::{info, warn};
 
+use crate::anisette_servers::{self, AnisetteServer};
 use crate::error::AppError;
 
 /// macOS 27.2.1 (26B131), the build this was verified against on 2026-11-27.
@@ -47,15 +45,15 @@ pub const BUILT_IN_CLIENT_INFO: &str =
     "<MacBookPro18,3> <Mac OS X;27.2.1;26B131> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
 pub const BUILT_IN_USER_AGENT: &str = "akd/1.0 CFNetwork/3896.200.61 Darwin/27.2.0";
 
-/// Where the identity override is published, next to the server list the
-/// store app reads.
+/// Where the identity override and the server list are published. The store app
+/// reads the same file.
 pub const PUBLISHED_URL: &str = "https://loveipa.com/anisette-servers.json";
 
 /// Key in `data.json` recording which server and identity the stored anisette
 /// state was provisioned for.
 const STATE_TAG_KEY: &str = "anisetteStateTag";
 
-static CURRENT: OnceCell<AnisetteClientInfo> = OnceCell::const_new();
+static PUBLISHED: OnceCell<Published> = OnceCell::const_new();
 static SYNC_LOCK: Mutex<()> = Mutex::const_new(());
 
 pub fn built_in() -> AnisetteClientInfo {
@@ -65,31 +63,44 @@ pub fn built_in() -> AnisetteClientInfo {
     }
 }
 
-/// The identity for this run: the published one when it can be fetched and is
-/// valid, the built-in one otherwise.
-///
-/// Settled once per run, so two sign-ins in one session never disagree — a
-/// disagreement would clear the anisette state between them.
-pub async fn current() -> AnisetteClientInfo {
-    CURRENT
-        .get_or_init(|| async {
-            match fetch_published().await {
-                Ok(Some(identity)) => {
-                    info!("Using the published anisette identity");
-                    identity
-                }
-                Ok(None) => built_in(),
-                Err(e) => {
-                    warn!("Couldn't fetch the published anisette identity, using the built-in one: {e}");
-                    built_in()
-                }
-            }
-        })
-        .await
-        .clone()
+/// What the website publishes, or nothing at all when it can't be fetched.
+#[derive(Default)]
+struct Published {
+    identity: Option<AnisetteClientInfo>,
+    servers: Vec<AnisetteServer>,
 }
 
-async fn fetch_published() -> Result<Option<AnisetteClientInfo>, reqwest::Error> {
+/// Settled once per run, so two sign-ins in one session never disagree — a
+/// disagreement about the identity would cost a 2FA prompt between them.
+async fn published() -> &'static Published {
+    PUBLISHED
+        .get_or_init(|| async {
+            fetch_published().await.unwrap_or_else(|e| {
+                warn!("Couldn't fetch the published anisette settings, using the built-in ones: {e}");
+                Published::default()
+            })
+        })
+        .await
+}
+
+/// The identity for this run: the published one when it can be fetched and is
+/// valid, the built-in one otherwise.
+pub async fn current() -> AnisetteClientInfo {
+    published().await.identity.clone().unwrap_or_else(built_in)
+}
+
+/// The servers for this run, best first: the published list when it can be
+/// fetched and isn't empty, the built-in one otherwise.
+pub async fn servers() -> Vec<AnisetteServer> {
+    let servers = &published().await.servers;
+    if servers.is_empty() {
+        anisette_servers::built_in()
+    } else {
+        servers.clone()
+    }
+}
+
+async fn fetch_published() -> Result<Published, reqwest::Error> {
     let body = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()?
@@ -99,7 +110,10 @@ async fn fetch_published() -> Result<Option<AnisetteClientInfo>, reqwest::Error>
         .error_for_status()?
         .bytes()
         .await?;
-    Ok(parse_published(&body))
+    Ok(Published {
+        identity: parse_published(&body),
+        servers: anisette_servers::parse_published(&body),
+    })
 }
 
 /// Reads the `identity` object of the published file. Anything missing or
@@ -180,86 +194,114 @@ fn state_tag(server: &str, identity: &AnisetteClientInfo) -> String {
     format!("{}\n{}", normalize_server(server), identity.client_info)
 }
 
-/// Clears the stored anisette state when it was provisioned for another server
-/// or under another identity, then records the current pair.
-///
-/// Returns whether a state was actually cleared, i.e. whether the next sign-in
-/// will ask for a 2FA code again. A first run of this version clears whatever
-/// older versions provisioned: that was done under the server's own identity,
-/// which Apple no longer accepts.
-pub async fn sync_state(
-    app: &AppHandle,
-    server: &str,
-    identity: &AnisetteClientInfo,
-) -> Result<bool, AppError> {
-    let _guard = SYNC_LOCK.lock().await;
+/// The server and client info in a tag written by [`state_tag`].
+fn parse_state_tag(tag: &str) -> Option<(&str, &str)> {
+    tag.split_once('\n')
+}
 
+fn read_state_tag(app: &AppHandle) -> Result<Option<String>, AppError> {
     let store = app
         .store("data.json")
         .map_err(|e| AppError::Misc(format!("Failed to get store: {e:?}")))?;
-    let wanted = state_tag(server, identity);
-    if store.get(STATE_TAG_KEY).as_ref().and_then(Value::as_str) == Some(wanted.as_str()) {
-        return Ok(false);
-    }
+    Ok(store
+        .get(STATE_TAG_KEY)
+        .and_then(|v| v.as_str().map(str::to_string)))
+}
 
-    let removed = crate::account::reset_anisette_state(app.clone())?;
-    store.set(STATE_TAG_KEY, Value::String(wanted));
+fn write_state_tag(app: &AppHandle, tag: String) -> Result<(), AppError> {
+    let store = app
+        .store("data.json")
+        .map_err(|e| AppError::Misc(format!("Failed to get store: {e:?}")))?;
+    store.set(STATE_TAG_KEY, Value::String(tag));
     store
         .save()
-        .map_err(|e| AppError::Misc(format!("Failed to save store: {e:?}")))?;
-
-    if removed {
-        info!("Cleared anisette state provisioned for another server or identity");
-    }
-    Ok(removed)
+        .map_err(|e| AppError::Misc(format!("Failed to save store: {e:?}")))
 }
 
-/// Lets the UI warn about the coming 2FA prompt at startup rather than in the
-/// middle of a sign-in. Sign-ins run the same check themselves.
+/// The server the stored anisette state belongs to, if it was provisioned under
+/// `identity`. `None` means the state, if there is one, is of no use now.
+pub fn state_server(
+    app: &AppHandle,
+    identity: &AnisetteClientInfo,
+) -> Result<Option<String>, AppError> {
+    Ok(read_state_tag(app)?.and_then(|tag| {
+        let (server, client_info) = parse_state_tag(&tag)?;
+        (client_info == identity.client_info).then(|| server.to_string())
+    }))
+}
+
+/// Records which server and identity the stored anisette state belongs to.
+pub async fn record_state(
+    app: &AppHandle,
+    server: &str,
+    identity: &AnisetteClientInfo,
+) -> Result<(), AppError> {
+    let _guard = SYNC_LOCK.lock().await;
+    write_state_tag(app, state_tag(server, identity))
+}
+
+/// Why the stored state can't be used with `server` under `identity`, going by
+/// its tag. State without a tag was provisioned by 1.0.5 or older, under the
+/// server's own identity.
+fn staleness(tag: Option<&str>, server: &str, identity: &AnisetteClientInfo) -> Option<Stale> {
+    let Some((tagged_server, client_info)) = tag.and_then(parse_state_tag) else {
+        return Some(Stale::Identity);
+    };
+    if client_info != identity.client_info {
+        Some(Stale::Identity)
+    } else if !anisette_servers::share_state(tagged_server, &normalize_server(server)) {
+        Some(Stale::Server)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stale {
+    /// Provisioned under an identity Apple no longer accepts from us.
+    Identity,
+    /// Provisioned at a server unrelated to the one chosen now.
+    Server,
+}
+
+/// Clears stored anisette state the next sign-in couldn't use anyway, and says
+/// why, so the UI can warn about the coming 2FA prompt at startup rather than in
+/// the middle of a sign-in. `None` when there was nothing to clear.
 #[tauri::command]
-pub async fn prepare_anisette(app: AppHandle, anisette_server: String) -> Result<bool, AppError> {
+pub async fn prepare_anisette(
+    app: AppHandle,
+    anisette_server: String,
+) -> Result<Option<Stale>, AppError> {
     let identity = current().await;
-    sync_state(&app, &anisette_server, &identity).await
-}
+    let _guard = SYNC_LOCK.lock().await;
 
-/// Presents `identity` to Apple in place of the anisette server's own.
-///
-/// isideload builds its GrandSlam client from `get_client_info()`, and every
-/// GrandSlam request carries those headers — provisioning included — so this
-/// one method covers both. Everything else goes to the wrapped provider.
-pub struct WithIdentity<P> {
-    inner: P,
-    identity: AnisetteClientInfo,
-}
+    let Some(stale) = staleness(
+        read_state_tag(&app)?.as_deref(),
+        &anisette_server,
+        &identity,
+    ) else {
+        return Ok(None);
+    };
 
-impl<P> WithIdentity<P> {
-    pub fn new(inner: P, identity: AnisetteClientInfo) -> Self {
-        Self { inner, identity }
+    let removed = crate::account::reset_anisette_state(app.clone())?;
+    write_state_tag(&app, state_tag(&anisette_server, &identity))?;
+    if !removed {
+        return Ok(None);
     }
-}
-
-#[async_trait::async_trait]
-impl<P: AnisetteProvider + Send + Sync> AnisetteProvider for WithIdentity<P> {
-    async fn get_anisette_data(&self) -> Result<AnisetteData, Report> {
-        self.inner.get_anisette_data().await
-    }
-
-    async fn get_client_info(&mut self) -> Result<AnisetteClientInfo, Report> {
-        Ok(self.identity.clone())
-    }
-
-    async fn provision(&mut self, gs: Arc<GrandSlam>) -> Result<(), Report> {
-        self.inner.provision(gs).await
-    }
-
-    fn needs_provisioning(&self) -> Result<bool, Report> {
-        self.inner.needs_provisioning()
-    }
+    info!("Cleared anisette state the next sign-in can't use: {stale:?}");
+    Ok(Some(stale))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::anisette_servers::FailoverProvider;
+    use crate::anisette_servers::tests::MemoryStore;
+    use isideload::anisette::AnisetteDataGenerator;
+    use isideload::auth::grandslam::GrandSlam;
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
 
     #[test]
     fn built_in_identity_passes_validation() {
@@ -329,43 +371,135 @@ mod tests {
         );
     }
 
-    /// Provisions a fresh device through `WithIdentity` against a live server
-    /// and asks it for anisette headers — the path every sign-in takes, minus
-    /// the Apple ID. Talks to Apple and the server, so it only runs on request:
+    /// The state survives a change to a server that shares it, and is stale for
+    /// any other change.
+    #[test]
+    fn state_is_stale_only_when_it_cannot_be_used() {
+        let identity = built_in();
+        let tag = state_tag("new.ani.sidestore.io", &identity);
+        let check = |server: &str| staleness(Some(&tag), server, &identity);
+        assert_eq!(check("https://new.ani.sidestore.io"), None);
+        assert_eq!(check("ani.stikstore.app"), None);
+        assert_eq!(check("mac-ani.jkcoxson.com"), Some(Stale::Server));
+
+        let other = validated("<a> <b> <c>", BUILT_IN_USER_AGENT).unwrap();
+        assert_eq!(
+            staleness(Some(&tag), "new.ani.sidestore.io", &other),
+            Some(Stale::Identity)
+        );
+        assert_eq!(
+            staleness(None, "new.ani.sidestore.io", &identity),
+            Some(Stale::Identity)
+        );
+    }
+
+    fn network_provider(
+        server: &str,
+        known: &[AnisetteServer],
+        store: MemoryStore,
+    ) -> (FailoverProvider, Arc<std::sync::Mutex<Vec<String>>>) {
+        let switches = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = switches.clone();
+        let provider = FailoverProvider::new(
+            built_in(),
+            server,
+            known,
+            Box::new(store),
+            Box::new(move |from, to| log.lock().unwrap().push(format!("{from} -> {to}"))),
+        );
+        (provider, switches)
+    }
+
+    /// What AppleAccount does with a provider before it sends the Apple ID.
+    async fn anisette_headers(
+        provider: FailoverProvider,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        let mut generator = AnisetteDataGenerator::new(Arc::new(RwLock::new(provider)));
+        let client_info = generator.get_client_info().await.unwrap();
+        assert_eq!(client_info.client_info, BUILT_IN_CLIENT_INFO);
+        let gs = Arc::new(GrandSlam::new(client_info, false).await.unwrap());
+        generator
+            .get_anisette_data(gs)
+            .await
+            .map(|data| data.get_headers())
+            .map_err(|e| format!("{e:?}"))
+    }
+
+    /// Every server on the list can register a device under our identity. Talks
+    /// to Apple and the servers, so it only runs on request:
     /// `cargo test -- --ignored provisions_with_our_identity`.
     #[tokio::test]
     #[ignore]
     async fn provisions_with_our_identity() {
-        use isideload::anisette::AnisetteDataGenerator;
-        use isideload::anisette::remote_v3::RemoteV3AnisetteProvider;
-        use isideload::util::fs_storage::FsStorage;
-        use tokio::sync::RwLock;
+        let results = futures::future::join_all(anisette_servers::built_in().into_iter().map(
+            |server| async move {
+                // Alone on the list, so nothing can stand in for it.
+                let only = [server.clone()];
+                let (provider, _) =
+                    network_provider(&server.address, &only, MemoryStore::default());
+                (server.address, anisette_headers(provider).await)
+            },
+        ))
+        .await;
+        for (server, result) in results {
+            let headers = result.unwrap_or_else(|e| panic!("{server} failed: {e}"));
+            assert!(headers.contains_key("X-Apple-I-MD"), "{server}");
+        }
+    }
 
-        let server =
-            std::env::var("ANISETTE_TEST_SERVER").unwrap_or("https://new.ani.sidestore.io".into());
-        let dir = std::env::temp_dir().join(format!("xigua-anisette-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A server that is gone hands over, and the device stays the same: this is
+    /// what spares users the 2FA prompt. The dead one stands in for SideStore
+    /// (New) by borrowing the state of its sibling.
+    #[tokio::test]
+    #[ignore]
+    async fn a_sibling_takes_over_with_the_same_device() {
+        let known = anisette_servers::built_in();
+        for (issuer, sibling) in [(0, 1), (1, 0), (2, 3), (3, 2)] {
+            let (issuer, sibling) = (&known[issuer], &known[sibling]);
+            let store = MemoryStore::default();
+            let (provider, _) =
+                network_provider(&issuer.address, std::slice::from_ref(issuer), store.clone());
+            let before = anisette_headers(provider).await.unwrap();
 
-        let identity = built_in();
-        let provider = RemoteV3AnisetteProvider::default()
-            .unwrap()
-            .set_serial_number("0".into())
-            .set_storage(Box::new(FsStorage::new(dir.clone())))
-            .set_url(&server);
-        let mut generator = AnisetteDataGenerator::new(Arc::new(RwLock::new(WithIdentity::new(
-            provider,
-            identity.clone(),
-        ))));
+            // The issuer is off the list now, i.e. withdrawn.
+            let (provider, switches) = network_provider(
+                &issuer.address,
+                std::slice::from_ref(sibling),
+                store.clone(),
+            );
+            let after = anisette_headers(provider).await.unwrap();
+            assert_eq!(before["X-Mme-Device-Id"], after["X-Mme-Device-Id"]);
+            assert_eq!(
+                *switches.lock().unwrap(),
+                [format!("{} -> {}", issuer.address, sibling.address)]
+            );
+        }
+    }
 
-        // What AppleAccount does: GrandSlam gets its headers from the provider.
-        let client_info = generator.get_client_info().await.unwrap();
-        assert_eq!(client_info.client_info, identity.client_info);
-        let gs = Arc::new(GrandSlam::new(client_info, false).await.unwrap());
+    /// Apple accepts a device registered this way at the first step of signing
+    /// in, with exactly the requests isideload sends. The account doesn't exist,
+    /// which is what Apple should object to; -22410 would mean it refuses the
+    /// device, and HTTP 503 the identity.
+    #[tokio::test]
+    #[ignore]
+    async fn apple_accepts_our_device() {
+        use isideload::auth::apple_account::AppleAccount;
 
-        let result = generator.get_anisette_data(gs).await;
-        std::fs::remove_dir_all(&dir).ok();
-        let data = result.unwrap_or_else(|e| panic!("provisioning at {server} failed: {e:?}"));
-        assert!(data.get_headers().contains_key("X-Apple-I-MD"));
+        let known = anisette_servers::built_in();
+        let (provider, _) =
+            network_provider(&known[0].address, &known, MemoryStore::default());
+        let email = format!("xigua-check-{:x}@example.invalid", std::process::id());
+        let error = AppleAccount::builder(&email)
+            .anisette_provider(provider)
+            .login("not a password", || None)
+            .await
+            .err()
+            .expect("signed in to an account that doesn't exist");
+        let text = error.to_string();
+        assert!(
+            text.contains("-20970") || text.contains("-20101") || text.contains("-20209"),
+            "{text}"
+        );
     }
 
     /// `cargo test -- --ignored published_file_is_valid`
@@ -373,10 +507,13 @@ mod tests {
     #[ignore]
     async fn published_file_is_valid() {
         let published = fetch_published().await.expect("fetch failed");
-        let identity = published.expect("the published file has no valid identity");
+        let identity = published
+            .identity
+            .expect("the published file has no valid identity");
         // The two built-in copies and the published one should agree; if they
         // don't, phones and the helper provision under different identities.
         assert_eq!(identity.client_info, BUILT_IN_CLIENT_INFO);
         assert_eq!(identity.user_agent, BUILT_IN_USER_AGENT);
+        assert_eq!(published.servers, anisette_servers::built_in());
     }
 }

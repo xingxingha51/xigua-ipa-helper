@@ -198,16 +198,19 @@
     "language_hint": "您可以<translation>点击这里</translation>帮助我们改进翻译。",
     "dont_use_keyring": "不使用钥匙串",
     "dont_use_keyring_message": "勾选此项会让 西瓜IPA安装助手 将配对文件、anisette 状态和相关证书直接储存在磁盘内，从而使系统更不安全。只有当钥匙串无法正常储存且您充分了解此项的风险时可考虑勾选此项。",
-    "anisette_plain_hint": "登录 Apple ID 时需要用它来生成验证数据。一般不用改;如果登录一直失败,可以换一个再试。换服务器后,下次登录要重新输入一次验证码。",
+    "anisette_plain_hint": "登录 Apple ID 时需要用它来生成验证数据。一般不用改,某台用不了会自动换下一台。自己换服务器后,下次登录可能要重新输入一次验证码。",
     "anisette_updated_title": "登录方式已更新",
-    "anisette_server_switched": "原来选的 {{server}} 已经不能用了,已自动换成 SideStore (New)。",
+    "anisette_server_switched": "{{server}} 已经不能用了,已自动换成 {{target}}。",
     "anisette_updated_body": "苹果 11 月 20 日起改了登录规则,这一版换上了苹果现在认可的设备身份,下次登录需要重新输入一次验证码。手机上的西瓜IPA助手也请更新到最新版,再用「导出账号到手机」→「发送到手机」重新发一次账号。",
     "anisette_state_not_found": "没有可重置的 Anisette 状态",
     "delete_stored_rppairing": "删除已保存的配对",
     "delete_stored_rppairing_message": "确定要删除这台设备已保存的配对文件吗？删除后需要重新配对。",
     "deleting_stored_rppairing": "正在删除已保存的配对…",
     "stored_rppairing_deleted_success": "已保存的配对删除成功！",
-    "failed_delete_stored_rppairing": "删除已保存的配对失败"
+    "failed_delete_stored_rppairing": "删除已保存的配对失败",
+    "anisette_server_changed_title": "Anisette 服务器已更换",
+    "anisette_code_again": "下次登录需要重新输入一次验证码。",
+    "anisette_server_failover": "{{server}} 暂时用不了,已自动换成 {{target}}。"
   },
   "dialog": {
     "confirm": "确认",
@@ -263,9 +266,9 @@
         "请先选择一台设备。"
       ],
       "anisette": [
-        "确认电脑能正常联网。",
-        "换一个 Anisette 服务器，多试几个。",
-        "在浏览器里打开 ((link:{{anisetteServerUrl}})) 看能不能访问。"
+        "列表里的服务器都已经自动试过了,多半是网络问题。确认电脑能正常联网,或者换个网络(比如手机热点)再试。",
+        "开着代理或 VPN 的话,关掉(或打开)再试一次。",
+        "如果填了自定义的 Anisette 服务器,在设置里点「返回预设服务器」。"
       ],
       "keyring": [
         "可以在设置里打开「不使用钥匙串」绕过这个问题，但安全性会降低。"
@@ -288,6 +291,10 @@
         "免费 Apple ID 同时最多只能装 3 个侧载应用。",
         "先在手机上删掉一个不用的侧载应用，腾出名额再装。",
         "已经过期的应用同样占用这 3 个名额，也要删掉才算数。"
+      ],
+      "apple_unavailable": [
+        "这是苹果那边的问题,不是你的账号、密码或电脑有问题。过几分钟再试。",
+        "如果一天以后还是这样,看看助手有没有新版本:可能是苹果又改了登录规则。"
       ]
     }
   },

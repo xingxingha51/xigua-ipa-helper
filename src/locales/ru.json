@@ -203,10 +203,13 @@
     "failed_delete_stored_rppairing": "Не удалось удалить файл сопряжения",
     "dont_use_keyring": "Хранение без шифрования",
     "dont_use_keyring_message": "Это снижает безопасность, так как файлы сопряжения, данные Anisette и сертификаты будут храниться на диске в открытом виде. Включайте эту опцию только если хранилище по умолчанию не работает и вы осознаёте риски.",
-    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is; if sign-in keeps failing, try a different one. After switching, your next sign-in will ask for a 2FA code again.",
+    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is: if a server is down, another one is used automatically. If you do switch, your next sign-in may ask for a 2FA code again.",
     "anisette_updated_title": "Sign-in updated",
-    "anisette_server_switched": "{{server}} no longer works, so you've been moved to SideStore (New). ",
-    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device."
+    "anisette_server_switched": "{{server}} no longer works, so you've been moved to {{target}}. ",
+    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device.",
+    "anisette_server_changed_title": "Anisette server changed",
+    "anisette_code_again": "Your next sign-in will ask for a 2FA code again.",
+    "anisette_server_failover": "{{server}} isn't working right now, so {{target}} is used instead."
   },
   "dialog": {
     "confirm": "Подтвердить",
@@ -286,6 +289,10 @@
         "С бесплатным Apple ID можно установить не более 3 сторонних приложений одновременно.",
         "Удалите другие установленные приложения, чтобы освободить слоты.",
         "Приложения с истекшим сроком действия также учитываются в лимите из 3 приложений."
+      ],
+      "apple_unavailable": [
+        "This is a problem at Apple's end, not with your account, password or computer. Try again in a few minutes.",
+        "If it lasts for more than a day, check whether there is a new version of this app: Apple may have changed its sign-in rules."
       ]
     },
     "support_message": "Если ошибка сохраняется, нажмите \"Скопировать в буфер обмена\" и отправьте скопированную ошибку в <discord>Discord</discord> или <github>GitHub issue</github> для решения проблемы."

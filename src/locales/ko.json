@@ -203,10 +203,13 @@
     "failed_delete_stored_rppairing": "저장된 페어링을 삭제 실패",
     "dont_use_keyring": "키링 사용하지 않기",
     "dont_use_keyring_message": "이로 인해 페어링 파일, Anisette 상태 및 인증서가 디스크에 저장되어 Xigua IPA Helper의 보안이 저하됩니다. 기본 키링 저장 기능이 작동하지 않고 관련 위험을 충분히 이해한 경우에만 이 기능을 활성화하세요.",
-    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is; if sign-in keeps failing, try a different one. After switching, your next sign-in will ask for a 2FA code again.",
+    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is: if a server is down, another one is used automatically. If you do switch, your next sign-in may ask for a 2FA code again.",
     "anisette_updated_title": "Sign-in updated",
-    "anisette_server_switched": "{{server}} no longer works, so you've been moved to SideStore (New). ",
-    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device."
+    "anisette_server_switched": "{{server}} no longer works, so you've been moved to {{target}}. ",
+    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device.",
+    "anisette_server_changed_title": "Anisette server changed",
+    "anisette_code_again": "Your next sign-in will ask for a 2FA code again.",
+    "anisette_server_failover": "{{server}} isn't working right now, so {{target}} is used instead."
   },
   "dialog": {
     "confirm": "확인",
@@ -286,6 +289,10 @@
         "무료 Apple 계정으로는 한 번에 최대 3개의 사이드로드 앱을 설치할 수 있습니다.",
         "이 앱을 설치할 공간을 확보하려면 다른 사이드로드 앱을 삭제하세요.",
         "만료된 앱도 3개 앱 제한에 포함됩니다."
+      ],
+      "apple_unavailable": [
+        "This is a problem at Apple's end, not with your account, password or computer. Try again in a few minutes.",
+        "If it lasts for more than a day, check whether there is a new version of this app: Apple may have changed its sign-in rules."
       ]
     },
     "support_message": "문제가 계속된다면 지원을 받기 위해 \"클립보드로 복사\"를 눌러 <discord>디스코드</discord>나 <github>GitHub 이슈</github>에 올려주세요."

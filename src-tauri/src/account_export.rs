@@ -233,7 +233,7 @@ pub(crate) async fn prepare_account_payload(
         window,
         email,
         &password,
-        anisette_server.to_string(),
+        anisette_server,
     )
     .await?;
 
@@ -244,13 +244,17 @@ pub(crate) async fn prepare_account_payload(
     // The sign-in above provisioned (or kept) the stored state under this
     // identity; it is settled once per run, so this is the same value.
     let identity = crate::anisette_identity::current().await;
+    // It may have moved to another server than the one asked for, and the phone
+    // has to be told the one the state belongs to.
+    let anisette_server = crate::anisette_identity::state_server(app, &identity)?
+        .unwrap_or_else(|| anisette_server.to_string());
 
     let account = build_exported_account(
         email,
         &password,
         &mut dev_session,
         storage.as_ref(),
-        anisette_server,
+        &anisette_server,
         &identity.client_info,
     )
     .await?;

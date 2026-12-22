@@ -203,10 +203,13 @@
     "failed_delete_stored_rppairing": "Kayıtlı eşleştirme silinemedi",
     "dont_use_keyring": "Anahtar Zinciri'ni kullanma",
     "dont_use_keyring_message": "Bu seçenek eşleştirme dosyalarını, anisette verilerini ve sertifikaları doğrudan diskte saklayarak Xigua IPA Helper'ı daha az güvenli hâle getirir. Bunu yalnızca varsayılan anahtar zinciri depolaması çalışmıyorsa ve risklerin farkındaysanız etkinleştirin.",
-    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is; if sign-in keeps failing, try a different one. After switching, your next sign-in will ask for a 2FA code again.",
+    "anisette_plain_hint": "Used to generate the data required to sign in to your Apple ID. Leave as-is: if a server is down, another one is used automatically. If you do switch, your next sign-in may ask for a 2FA code again.",
     "anisette_updated_title": "Sign-in updated",
-    "anisette_server_switched": "{{server}} no longer works, so you've been moved to SideStore (New). ",
-    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device."
+    "anisette_server_switched": "{{server}} no longer works, so you've been moved to {{target}}. ",
+    "anisette_updated_body": "Since Nov 20, Apple only accepts a newer device identity at sign-in, and this version uses one. Your next sign-in will ask for a 2FA code again. Please also update Xigua Store on your phone to the latest version, then resend your account with Export account to phone → Send to device.",
+    "anisette_server_changed_title": "Anisette server changed",
+    "anisette_code_again": "Your next sign-in will ask for a 2FA code again.",
+    "anisette_server_failover": "{{server}} isn't working right now, so {{target}} is used instead."
   },
   "dialog": {
     "confirm": "Onayla",
@@ -286,6 +289,10 @@
         "Ücretsiz bir Apple Kimliği ile aynı anda en fazla 3 adet dışarıdan yüklenmiş uygulama kurabilirsiniz.",
         "Bu uygulamaya yer açmak için dışarıdan yüklenmiş diğer uygulamaları silin.",
         "Süresi dolmuş uygulamalar da 3 uygulama sınırına dâhildir."
+      ],
+      "apple_unavailable": [
+        "This is a problem at Apple's end, not with your account, password or computer. Try again in a few minutes.",
+        "If it lasts for more than a day, check whether there is a new version of this app: Apple may have changed its sign-in rules."
       ]
     },
     "support_message": "Sorun devam ederse \"Panoya Kopyala\" düğmesine basın ve kopyalanan hatayı destek almak için <discord>Discord</discord>'a ya da bir <github>GitHub issue</github>'suna gönderin."

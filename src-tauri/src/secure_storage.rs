@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use isideload::util::{
@@ -29,12 +30,25 @@ pub fn keyring_available() -> bool {
     !FORCE_DISABLE_KEYRING.load(Ordering::Relaxed) && check_keyring_available()
 }
 
+/// Checked once per launch, writing the test item only if it isn't there yet.
+///
+/// This runs several times per sign-in, and on macOS each write can bring up
+/// the keychain password prompt again even after "Always Allow" (upstream
+/// iloader #1407).
 pub(crate) fn check_keyring_available() -> bool {
-    let entry = keyring::Entry::new("xigua-ipa-helper", "test");
-    if let Ok(entry) = entry {
-        return entry.set_password("test").is_ok() && entry.get_password().is_ok();
-    }
-    false
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let Ok(entry) = keyring::Entry::new("xigua-ipa-helper", "test") else {
+            return false;
+        };
+        match entry.get_password() {
+            Ok(_) => true,
+            Err(keyring::Error::NoEntry) => {
+                entry.set_password("test").is_ok() && entry.get_password().is_ok()
+            }
+            Err(_) => false,
+        }
+    })
 }
 
 pub fn create_sideloading_storage(

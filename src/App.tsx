@@ -27,6 +27,10 @@ import i18n from "./i18next";
 import {
   ANISETTE_SERVER_KEY,
   DEFAULT_ANISETTE_SERVER,
+  anisetteServerName,
+  fetchAnisetteServers,
+  hostOf,
+  isWithdrawnAnisetteServer,
   prepareAnisette,
   takeRetiredAnisetteMigration,
 } from "./anisette";
@@ -42,7 +46,7 @@ function App() {
   // the export feature — making it opt-in would leave most users doing the
   // manual dance they don't know exists.
   const [syncAccount, setSyncAccount] = useStore<boolean>("syncAccountOnInstall", true);
-  const [anisetteServer] = useStore<string>(
+  const [anisetteServer, setAnisetteServer] = useStore<string>(
     ANISETTE_SERVER_KEY,
     DEFAULT_ANISETTE_SERVER,
   );
@@ -70,28 +74,75 @@ function App() {
   }, [checkKeyring]);
 
   // Kept on screen until dismissed: it explains the 2FA prompt the next
-  // sign-in will bring, and that the phone needs the account sent again.
-  // Shown when this launch moved the user off a retired server, or cleared
-  // anisette state provisioned for another server or identity — which, on the
-  // first run of 1.0.6, is everyone who has signed in before.
+  // sign-in will bring. Shown when this launch moved the user off a server that
+  // is gone, or cleared anisette state that can't be used any more.
   // `i18n.t` rather than `t`: Settings, a child, applies the saved language in
   // its own effect, which has already run by now, while `t` is from the
   // render before it.
   useEffect(() => {
-    const retired = takeRetiredAnisetteMigration();
-    // The setting as of this first render, already migrated by StoreProvider.
-    prepareAnisette(anisetteServer).then((cleared) => {
-      if (!retired && !cleared) return;
-      const switched = retired
-        ? i18n.t("settings.anisette_server_switched", { server: retired })
-        : "";
-      toast.warning(i18n.t("settings.anisette_updated_title"), {
-        description: switched + i18n.t("settings.anisette_updated_body"),
-        duration: Infinity,
-        closeButton: true,
-      });
-    });
+    (async () => {
+      let gone = takeRetiredAnisetteMigration();
+      // The setting as of this first render, already migrated by StoreProvider.
+      let server = anisetteServer;
+
+      const servers = await fetchAnisetteServers();
+      if (isWithdrawnAnisetteServer(server)) {
+        gone = server;
+        server = servers[0][0];
+        setAnisetteServer(server);
+      }
+
+      const stale = await prepareAnisette(server);
+      if (!gone && !stale) return;
+
+      const parts = [];
+      if (gone) {
+        parts.push(
+          i18n.t("settings.anisette_server_switched", {
+            server: anisetteServerName(gone),
+            target: anisetteServerName(server),
+          }),
+        );
+      }
+      if (stale === "identity") {
+        parts.push(i18n.t("settings.anisette_updated_body"));
+      } else if (stale === "server") {
+        parts.push(i18n.t("settings.anisette_code_again"));
+      }
+      toast.warning(
+        i18n.t(
+          stale === "identity"
+            ? "settings.anisette_updated_title"
+            : "settings.anisette_server_changed_title",
+        ),
+        {
+          description: parts.join(""),
+          duration: Infinity,
+          closeButton: true,
+        },
+      );
+    })();
   }, []);
+
+  // A sign-in moved to another server because the chosen one didn't work. The
+  // setting follows, so the next one doesn't have to find that out again.
+  useEffect(() => {
+    const unlisten = listen<{ from: string; to: string }>(
+      "anisette-server-switched",
+      ({ payload: { from, to } }) => {
+        setAnisetteServer(hostOf(to));
+        toast.info(
+          i18n.t("settings.anisette_server_failover", {
+            server: anisetteServerName(from),
+            target: anisetteServerName(to),
+          }),
+        );
+      },
+    );
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [setAnisetteServer]);
 
   useEffect(() => {
     const fetchVersion = async () => {

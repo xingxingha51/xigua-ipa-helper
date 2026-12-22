@@ -190,10 +190,13 @@
     "warn": "警告",
     "error": "錯誤",
     "language_hint": "你可以<translation>喺呢度</translation>幫手改善翻譯。",
-    "anisette_plain_hint": "登入 Apple ID 時需要用它產生驗證資料。一般不用改;如果登入一直失敗,可以換一個再試。換伺服器後,下次登入要重新輸入一次驗證碼。",
+    "anisette_plain_hint": "登入 Apple ID 時需要用它產生驗證資料。一般不用改,某台無法使用時會自動換下一台。自行換伺服器後,下次登入可能要重新輸入一次驗證碼。",
     "anisette_updated_title": "登入方式已更新",
-    "anisette_server_switched": "原本選的 {{server}} 已經無法使用,已自動換成 SideStore (New)。",
-    "anisette_updated_body": "Apple 自 11 月 20 日起更改了登入規則,這一版換上了 Apple 目前認可的裝置身分,下次登入需要重新輸入一次驗證碼。手機上的西瓜IPA助手也請更新到最新版,再用「匯出帳號到手機」→「傳送到手機」重新傳一次帳號。"
+    "anisette_server_switched": "{{server}} 已經無法使用,已自動換成 {{target}}。",
+    "anisette_updated_body": "Apple 自 11 月 20 日起更改了登入規則,這一版換上了 Apple 目前認可的裝置身分,下次登入需要重新輸入一次驗證碼。手機上的西瓜IPA助手也請更新到最新版,再用「匯出帳號到手機」→「傳送到手機」重新傳一次帳號。",
+    "anisette_server_changed_title": "Anisette 伺服器已更換",
+    "anisette_code_again": "下次登入需要重新輸入一次驗證碼。",
+    "anisette_server_failover": "{{server}} 暫時無法使用,已自動換成 {{target}}。"
   },
   "dialog": {
     "confirm": "確定",
